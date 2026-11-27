@@ -1,0 +1,177 @@
+const Priority = Object.freeze({
+  HIGH: { name: "HIGH", rank: 1 },
+  MEDIUM: { name: "MEDIUM", rank: 2 },
+  LOW: { name: "LOW", rank: 3 },
+});
+
+const TaskStatus = Object.freeze({
+  PENDING: "PENDING",
+  RUNNING: "RUNNING",
+  COMPLETED: "COMPLETED",
+  FAILED: "FAILED",
+});
+
+class TaskResult {
+  constructor({ taskId, title, priority, status, output = null, error = null }) {
+    this.taskId = taskId;
+    this.title = title;
+    this.priority = priority;
+    this.status = status;
+    this.output = output;
+    this.error = error;
+  }
+
+  static success(taskId, title, priority, output) {
+    return new TaskResult({
+      taskId,
+      title,
+      priority,
+      status: TaskStatus.COMPLETED,
+      output,
+    });
+  }
+
+  static failure(taskId, title, priority, error) {
+    return new TaskResult({
+      taskId,
+      title,
+      priority,
+      status: TaskStatus.FAILED,
+      error,
+    });
+  }
+}
+
+class BaseTask {
+  #sequence;
+
+  constructor(id, title, priority, sequence) {
+    if (typeof id !== "string" || id.trim().length === 0) {
+      throw new Error("Vazifa ID bo'sh bo'lmasligi kerak");
+    }
+    if (typeof title !== "string" || title.trim().length === 0) {
+      throw new Error("Sarlavha bo'sh bo'lmasligi kerak");
+    }
+    if (!priority || typeof priority.rank !== "number") {
+      throw new Error("Ustuvorlik ko'rsatilishi shart");
+    }
+
+    this.id = id;
+    this.title = title;
+    this.priority = priority;
+    this.#sequence = sequence;
+  }
+
+  compareTo(other) {
+    if (this.priority.rank !== other.priority.rank) {
+      return this.priority.rank - other.priority.rank;
+    }
+    return this.#sequence - other.#sequence;
+  }
+
+  execute() {
+    this.onStart();
+    try {
+      const resultText = this.runAction();
+      this.onSuccess(resultText);
+      return TaskResult.success(this.id, this.title, this.priority, resultText);
+    } catch (ex) {
+      this.onFailure(ex);
+      const message = ex && ex.message ? ex.message : "Noma'lum xato";
+      return TaskResult.failure(this.id, this.title, this.priority, message);
+    }
+  }
+
+  runAction() {
+    throw new Error("runAction() metodi voris klassda aniqlanishi kerak");
+  }
+
+  onStart() {
+    console.log(`▶ Boshlandi: [${this.priority.name}] #${this.id} — ${this.title}`);
+  }
+
+  onSuccess(output) {
+    console.log(`✔ Yakunlandi: #${this.id} -> ${output}`);
+  }
+
+  onFailure(ex) {
+    console.log(`✖ Xato (#${this.id}): ${ex.message}`);
+  }
+}
+
+class ActionTask extends BaseTask {
+  #action;
+
+  constructor(id, title, priority, sequence, action) {
+    super(id, title, priority, sequence);
+    if (typeof action !== "function") {
+      throw new Error("Amal funksiyasi bo'sh bo'lmasligi kerak");
+    }
+    this.#action = action;
+  }
+
+  runAction() {
+    return this.#action();
+  }
+}
+
+class TaskScheduler {
+  #queue = [];
+  #history = [];
+  #seqCounter = 0;
+
+  submit(id, title, priority, action) {
+    const seq = ++this.#seqCounter;
+    const task = new ActionTask(id, title, priority, seq, action);
+    this.#queue.push(task);
+    this.#queue.sort((a, b) => a.compareTo(b));
+  }
+
+  runAll() {
+    while (this.#queue.length > 0) {
+      const task = this.#queue.shift();
+      const result = task.execute();
+      this.#history.push(result);
+    }
+    return [...this.#history];
+  }
+
+  filterByStatus(status) {
+    return this.#history.filter((item) => item.status === status);
+  }
+
+  printSummary() {
+    console.log("\n=== Yakuniy hisobot ===");
+    for (const item of this.#history) {
+      const detail =
+        item.status === TaskStatus.COMPLETED
+          ? `natija=${item.output}`
+          : `xato=${item.error}`;
+      console.log(
+        `[${item.status}] #${item.taskId} (${item.priority.name}) ${item.title} | ${detail}`
+      );
+    }
+  }
+}
+
+// Ishga tushirish misoli
+const scheduler = new TaskScheduler();
+
+scheduler.submit("js-1", "Haftalik hisobot yaratish", Priority.LOW, () => {
+  return "report_nov_2026.pdf";
+});
+
+scheduler.submit("js-2", "To'lov sessiyasini tekshirish", Priority.HIGH, () => {
+  return "PAYMENT_OK";
+});
+
+scheduler.submit("js-3", "Tashqi servis bilan sinxronlash", Priority.MEDIUM, () => {
+  throw new Error("Timeout: servis javob bermadi");
+});
+
+scheduler.submit("js-4", "Xavfsizlik kalitlarini yangilash", Priority.HIGH, () => {
+  return "KEYS_ROTATED";
+});
+
+scheduler.runAll();
+scheduler.printSummary();
